@@ -126,3 +126,35 @@ def test_extract_json_object_handles_none_and_fences() -> None:
     assert _extract_json_object("") == ""
     assert _extract_json_object('```json\n{"ok": true}\n```') == '{"ok": true}'
 
+
+def test_openrouter_client_falls_back_on_429() -> None:
+    import httpx
+    from patch_pilot.llm import OpenRouterClient
+
+    seen_models: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json as _json
+        body = _json.loads(request.content.decode("utf-8"))
+        seen_models.append(body["model"])
+        if len(seen_models) == 1:
+            return httpx.Response(429, json={"error": "rate limited"})
+        return httpx.Response(
+            200,
+            json={
+                "model": body["model"],
+                "choices": [{"message": {"content": '{"ok": true}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+
+    client = OpenRouterClient(api_key="test-key", fallback_models=["backup-model"])
+    client._http = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        content, meta = client._chat("primary-model", [{"role": "user", "content": "hi"}])
+        assert seen_models == ["primary-model", "backup-model"]
+        assert meta.model == "backup-model"
+        assert '"ok": true' in content
+    finally:
+        client.close()
+

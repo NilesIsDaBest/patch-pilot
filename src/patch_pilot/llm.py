@@ -51,7 +51,7 @@ class PilotLLMClient(Protocol):
 
 
 class OpenRouterClient:
-    """Persistent OpenRouter client with strict Pydantic validation + 1 schema-repair retry."""
+    """Persistent OpenRouter client with strict Pydantic validation, 429/5xx retry+fallback, and 1 schema-repair retry."""
 
     def __init__(
         self,
@@ -59,6 +59,7 @@ class OpenRouterClient:
         repro_model: str = "openrouter/free",
         patch_model: str = "openrouter/free",
         debug_model: str = "openrouter/free",
+        fallback_models: list[str] | None = None,
         base_url: str = "https://openrouter.ai/api/v1/chat/completions",
         timeout_s: float = 90.0,
     ) -> None:
@@ -68,6 +69,13 @@ class OpenRouterClient:
         self.repro_model = repro_model
         self.patch_model = patch_model
         self.debug_model = debug_model
+        self.fallback_models = fallback_models if fallback_models is not None else [
+            "nvidia/nemotron-3.5-super-vl:free",
+            "google/gemma-4-31b-it:free",
+            "particle-ai/particle-1:free",
+            "recursive/flint-v1.1:free",
+            "openrouter/free",
+        ]
         self.base_url = base_url
         self._http = httpx.Client(
             timeout=timeout_s,
@@ -80,28 +88,48 @@ class OpenRouterClient:
         )
 
     def _chat(self, model: str, messages: list[dict[str, str]]) -> tuple[str, LLMCallMeta]:
-        t0 = time.perf_counter()
-        resp = self._http.post(
-            self.base_url,
-            json={"model": model, "messages": messages, "temperature": 0.1},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        msg = data["choices"][0].get("message") or {}
-        content = msg.get("content")
-        if content is None:
-            content = msg.get("reasoning") or ""
-        if not isinstance(content, str):
-            content = json.dumps(content)
-        usage = data.get("usage") or {}
-        lat_ms = int((time.perf_counter() - t0) * 1000)
-        meta = LLMCallMeta(
-            model=data.get("model", model),
-            latency_ms=lat_ms,
-            prompt_tokens=int(usage.get("prompt_tokens", 0)),
-            completion_tokens=int(usage.get("completion_tokens", 0)),
-        )
-        return content, meta
+        candidates = [model] + [m for m in self.fallback_models if m != model]
+        last_exc: Exception | None = None
+        for idx, cand_model in enumerate(candidates):
+            t0 = time.perf_counter()
+            try:
+                resp = self._http.post(
+                    self.base_url,
+                    json={"model": cand_model, "messages": messages, "temperature": 0.1},
+                )
+                if resp.status_code in (429, 500, 502, 503, 504):
+                    last_exc = httpx.HTTPStatusError(
+                        f"HTTP {resp.status_code} from {cand_model}",
+                        request=resp.request,
+                        response=resp,
+                    )
+                    if idx + 1 < len(candidates):
+                        time.sleep(min(1.5, 0.4 * (idx + 1)))
+                        continue
+                resp.raise_for_status()
+                data = resp.json()
+                msg = data["choices"][0].get("message") or {}
+                content = msg.get("content")
+                if content is None:
+                    content = msg.get("reasoning") or ""
+                if not isinstance(content, str):
+                    content = json.dumps(content)
+                usage = data.get("usage") or {}
+                lat_ms = int((time.perf_counter() - t0) * 1000)
+                meta = LLMCallMeta(
+                    model=data.get("model", cand_model),
+                    latency_ms=lat_ms,
+                    prompt_tokens=int(usage.get("prompt_tokens", 0)),
+                    completion_tokens=int(usage.get("completion_tokens", 0)),
+                )
+                return content, meta
+            except httpx.TimeoutException as exc:
+                last_exc = exc
+                if idx + 1 < len(candidates):
+                    continue
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No OpenRouter candidate models available.")
 
     def _complete_json(self, model: str, system: str, user: str, schema: type[T]) -> tuple[T, LLMCallMeta]:
         messages = [

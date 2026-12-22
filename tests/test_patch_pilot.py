@@ -125,6 +125,7 @@ def test_extract_json_object_handles_none_and_fences() -> None:
     assert _extract_json_object(None) == ""
     assert _extract_json_object("") == ""
     assert _extract_json_object('```json\n{"ok": true}\n```') == '{"ok": true}'
+    assert _extract_json_object('Here is output: {"ok": true} and note {ignored}') == '{"ok": true}'
 
 
 def test_openrouter_client_falls_back_on_429() -> None:

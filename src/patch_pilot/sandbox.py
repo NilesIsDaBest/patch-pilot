@@ -47,7 +47,7 @@ class IsolatedSandbox:
 
     def __init__(self, source_repo: Path) -> None:
         self.source_repo = source_repo.resolve()
-        self._tmpdir = tempfile.TemporaryDirectory(prefix="patch_pilot_")
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="patch_pilot_", ignore_cleanup_errors=True)
         self.root = Path(self._tmpdir.name).resolve() / "repo"
         shutil.copytree(self.source_repo, self.root, ignore=_ignore_filter)
 

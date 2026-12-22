@@ -23,10 +23,14 @@ def _extract_json_object(raw: str | None) -> str:
     m = _FENCE_RE.search(raw)
     if m:
         return m.group(1)
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        return raw[start : end + 1]
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", raw):
+        try:
+            obj, end_idx = decoder.raw_decode(raw, match.start())
+            if isinstance(obj, dict):
+                return raw[match.start() : end_idx]
+        except json.JSONDecodeError:
+            continue
     return raw
 
 

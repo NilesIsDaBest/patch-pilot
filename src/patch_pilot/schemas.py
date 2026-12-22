@@ -19,6 +19,12 @@ class FilePatch(BaseModel):
     content: str
 
 
+class FileEdit(BaseModel):
+    path: str
+    target: str
+    replacement: str
+
+
 class ReproPlan(BaseModel):
     test_path: str
     test_content: str
@@ -28,6 +34,7 @@ class ReproPlan(BaseModel):
 class PatchPlan(BaseModel):
     summary: str
     files: list[FilePatch] = Field(default_factory=list)
+    edits: list[FileEdit] = Field(default_factory=list)
 
 
 class PackedFile(BaseModel):

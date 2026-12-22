@@ -192,8 +192,10 @@ class OpenRouterClient:
         model = self.patch_model if attempt == 1 else self.debug_model
         system = (
             "You are a senior software engineer fixing a bug with a MINIMAL patch. "
-            "Do not edit unrelated files. Return ONLY JSON with keys: summary, files ([{path, content}]). "
-            "Provide full updated file contents for each modified file."
+            "Do not edit unrelated files. Prefer targeted search/replace edits via `edits` "
+            "([{\"path\": \"...\", \"target\": \"exact existing snippet\", \"replacement\": \"new snippet\"}]). "
+            "Use `files` ([{\"path\": \"...\", \"content\": \"full file\"}]) only for small files. "
+            "Return ONLY JSON with keys: summary, edits, files."
         )
         user = (
             f"Issue: {issue.title}\nDescription: {issue.description}\n"

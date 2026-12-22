@@ -126,7 +126,7 @@ def _cmd_run(args: argparse.Namespace, console: Console) -> int:
     )
     try:
         pilot = PatchPilot(client=client, max_retries=args.max_retries, context_budget_tokens=args.budget)
-        report = pilot.run(args.repo, issue, apply_patch=args.apply)
+        report = pilot.run(args.repo, issue, apply_patch=args.apply, test_targets=args.test_target)
     finally:
         client.close()
 
@@ -164,6 +164,7 @@ def main() -> int:
     p_run.add_argument("--trace", default=None, help="Error traceback text.")
     p_run.add_argument("--expected", default=None, help="Expected behavior.")
     p_run.add_argument("--hint", action="append", default=None, help="Target file hint (repeatable).")
+    p_run.add_argument("--test-target", action="append", default=None, help="Existing pytest file to run alongside repro test (repeatable).")
     p_run.add_argument("--repro-model", default="openrouter/free")
     p_run.add_argument("--patch-model", default="openrouter/free")
     p_run.add_argument("--debug-model", default="openrouter/free")

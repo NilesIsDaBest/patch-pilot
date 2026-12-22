@@ -81,7 +81,13 @@ class PatchPilot:
             lines.extend(["", "### Unified Diff", "```diff", diff_risk.unified_diff.rstrip(), "```"])
         return "\n".join(lines)
 
-    def run(self, repo_path: Path, issue: IssueSpec, apply_patch: bool = False) -> PatchReport:
+    def run(
+        self,
+        repo_path: Path,
+        issue: IssueSpec,
+        apply_patch: bool = False,
+        test_targets: list[str] | None = None,
+    ) -> PatchReport:
         t_start = time.perf_counter()
         run_id = f"pp-{uuid.uuid4().hex[:8]}"
         events: list[RunEvent] = []
@@ -154,29 +160,53 @@ class PatchPilot:
                         issue, ctx, repro_plan, last_error_tail, attempt
                     )
                     summary = patch_plan.summary
-                    patch_paths = [fp.path for fp in patch_plan.files]
+                    patch_paths = sorted(
+                        {fp.path for fp in patch_plan.files} | {ed.path for ed in patch_plan.edits}
+                    )
                     for p in patch_paths:
                         if p not in original_snapshot:
                             original_snapshot[p] = sandbox.snapshot_files([p])[p]
                     attempt_snapshot = sandbox.snapshot_files(patch_paths)
 
+                    edit_errors: list[str] = []
                     for fp in patch_plan.files:
                         sandbox.write_file(fp.path, fp.content)
                         touched_paths.add(fp.path)
 
+                    for ed in patch_plan.edits:
+                        current = sandbox.read_file(ed.path)
+                        count = current.count(ed.target)
+                        if count == 0:
+                            edit_errors.append(f"Target snippet not found in {ed.path}")
+                            continue
+                        if count > 1:
+                            edit_errors.append(f"Target snippet matched {count} times in {ed.path}; must be unique")
+                            continue
+                        sandbox.write_file(ed.path, current.replace(ed.target, ed.replacement, 1))
+                        touched_paths.add(ed.path)
+
                     self._emit(
                         events,
                         "patch_applied",
-                        "ok",
-                        detail=f"Attempt {attempt}: edited {len(patch_plan.files)} file(s)",
+                        "warn" if edit_errors else "ok",
+                        detail=(
+                            f"Attempt {attempt}: {len(patch_plan.files)} file(s), {len(patch_plan.edits)} edit(s)"
+                            + (f" ({'; '.join(edit_errors)})" if edit_errors else "")
+                        ),
                         latency_ms=p_meta.latency_ms,
                         prompt_tokens=p_meta.prompt_tokens,
                         completion_tokens=p_meta.completion_tokens,
                         model=p_meta.model,
                     )
 
-                    # Run full suite (repro + existing tests)
-                    test_res = sandbox.run_pytest()
+                    if edit_errors:
+                        sandbox.restore_files(attempt_snapshot)
+                        last_error_tail = "Search/replace edit failed:\n" + "\n".join(edit_errors)
+                        continue
+
+                    # Run repro + optional targeted existing tests (or full suite if omitted)
+                    run_targets = sorted({repro_path, *test_targets}) if test_targets else None
+                    test_res = sandbox.run_pytest(run_targets)
                     if test_res.passed:
                         resolved = True
                         self._emit(

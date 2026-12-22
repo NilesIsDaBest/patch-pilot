@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 
 from patch_pilot.benchmarks import run_builtin_benchmark
-from patch_pilot.context import extract_python_symbols, pack_repo_context
+from patch_pilot.context import extract_python_symbols, extract_relevant_windows, pack_repo_context
 from patch_pilot.diff_scorer import score_patch_diff
 from patch_pilot.llm import ScriptedLLMClient, _extract_json_object
 from patch_pilot.orchestrator import PatchPilot
 from patch_pilot.sandbox import IsolatedSandbox
-from patch_pilot.schemas import FilePatch, IssueSpec, PatchPlan, ReproPlan
+from patch_pilot.schemas import FileEdit, FilePatch, IssueSpec, PatchPlan, ReproPlan
 
 
 def test_sandbox_blocks_path_traversal_and_never_mutates_source(tmp_path: Path) -> None:
@@ -157,4 +157,45 @@ def test_openrouter_client_falls_back_on_429() -> None:
         assert '"ok": true' in content
     finally:
         client.close()
+
+
+def test_ast_window_slicing_and_search_replace_edits(tmp_path: Path) -> None:
+    filler = "\n".join(f"def helper_{i}():\n    return {i}\n" for i in range(60))
+    big_source = (
+        filler
+        + "\ndef _parse_task_heuristic(text):\n"
+        + "    if 'i need to' in text:\n"
+        + "        return {'tool': 'add_task'}\n"
+        + "    return None\n"
+    )
+    window = extract_relevant_windows(big_source, {"parse", "task", "heuristic"}, max_chars=400)
+    assert "_parse_task_heuristic" in window
+    assert len(window) <= 500
+
+    (tmp_path / "brain.py").write_text(big_source, encoding="utf-8")
+    issue = IssueSpec(title="Casual chat hijack", description="_parse_task_heuristic matches i need to")
+    repro = ReproPlan(
+        test_path="tests/test_repro_chat.py",
+        test_content=(
+            "from brain import _parse_task_heuristic\n"
+            "def test_casual_vent_not_task():\n"
+            "    assert _parse_task_heuristic('i need to vent') is None\n"
+        ),
+    )
+    patch = PatchPlan(
+        summary="Ignore casual vent phrase via targeted search/replace edit",
+        edits=[
+            FileEdit(
+                path="brain.py",
+                target="    if 'i need to' in text:\n        return {'tool': 'add_task'}",
+                replacement="    if 'i need to' in text and 'vent' not in text:\n        return {'tool': 'add_task'}",
+            )
+        ],
+    )
+    pilot = PatchPilot(client=ScriptedLLMClient(repro=repro, patches=[patch]))
+    report = pilot.run(tmp_path, issue, apply_patch=True)
+    assert report.resolved is True
+    assert report.diff_risk.lines_added == 1
+    assert report.diff_risk.lines_removed == 1
+    assert "'vent' not in text" in (tmp_path / "brain.py").read_text(encoding="utf-8")
 

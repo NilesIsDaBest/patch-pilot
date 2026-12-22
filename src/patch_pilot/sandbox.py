@@ -21,14 +21,18 @@ _IGNORE_DIRS = {
     ".patch_pilot_runs",
     "dist",
     "build",
+    "models",
+    "cache",
+    "scratch",
 }
+_IGNORE_EXTS = (".pyc", ".exe", ".dll", ".pth", ".pt", ".onnx", ".bin", ".safetensors", ".wav", ".mp3", ".mp4")
 _FAILED_COUNT_RE = re.compile(r"\b(\d+) failed\b")
 _ERROR_COUNT_RE = re.compile(r"\b(\d+) errors?\b")
 _PASSED_COUNT_RE = re.compile(r"\b(\d+) passed\b")
 
 
 def _ignore_filter(_dir: str, names: list[str]) -> set[str]:
-    return {n for n in names if n in _IGNORE_DIRS or n.endswith(".pyc")}
+    return {n for n in names if n in _IGNORE_DIRS or n.lower().endswith(_IGNORE_EXTS)}
 
 
 def parse_pytest_counts(output: str) -> tuple[int, int]:

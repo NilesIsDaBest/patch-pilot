@@ -7,7 +7,7 @@ import pytest
 from patch_pilot.benchmarks import run_builtin_benchmark
 from patch_pilot.context import extract_python_symbols, pack_repo_context
 from patch_pilot.diff_scorer import score_patch_diff
-from patch_pilot.llm import ScriptedLLMClient
+from patch_pilot.llm import ScriptedLLMClient, _extract_json_object
 from patch_pilot.orchestrator import PatchPilot
 from patch_pilot.sandbox import IsolatedSandbox
 from patch_pilot.schemas import FilePatch, IssueSpec, PatchPlan, ReproPlan
@@ -119,4 +119,10 @@ def test_builtin_benchmark_passes_all_seeded_bugs() -> None:
     assert bench.total_cases >= 2
     assert bench.resolved_cases == bench.total_cases
     assert bench.pass_at_1 == 1.0
+
+
+def test_extract_json_object_handles_none_and_fences() -> None:
+    assert _extract_json_object(None) == ""
+    assert _extract_json_object("") == ""
+    assert _extract_json_object('```json\n{"ok": true}\n```') == '{"ok": true}'
 

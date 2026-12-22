@@ -16,7 +16,9 @@ T = TypeVar("T", bound=BaseModel)
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
 
-def _extract_json_object(raw: str) -> str:
+def _extract_json_object(raw: str | None) -> str:
+    if not raw:
+        return ""
     raw = raw.strip()
     m = _FENCE_RE.search(raw)
     if m:
@@ -85,7 +87,12 @@ class OpenRouterClient:
         )
         resp.raise_for_status()
         data = resp.json()
-        content = data["choices"][0]["message"]["content"]
+        msg = data["choices"][0].get("message") or {}
+        content = msg.get("content")
+        if content is None:
+            content = msg.get("reasoning") or ""
+        if not isinstance(content, str):
+            content = json.dumps(content)
         usage = data.get("usage") or {}
         lat_ms = int((time.perf_counter() - t0) * 1000)
         meta = LLMCallMeta(
